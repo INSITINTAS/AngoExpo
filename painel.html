@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Painel da empresa | AngoExpo</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<div class="stripe" aria-hidden="true"></div>
+<header class="wrap bar">
+  <a class="brand" href="index.html">Ango<b>Expo</b></a>
+  <span class="tag">Painel da empresa</span>
+  <span class="spacer"></span>
+  <span class="muted" id="who"></span>
+  <button class="btn sm" id="logout" type="button" hidden>Sair</button>
+</header>
+<main class="wrap" id="app"></main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script src="common.js"></script>
+<script>
+var app = document.getElementById('app'), session = null;
+
+function setHeader() {
+  document.getElementById('who').textContent = session ? session.user.email : '';
+  document.getElementById('logout').hidden = !session;
+}
+document.getElementById('logout').addEventListener('click', async function () { await sb.auth.signOut(); render(null); });
+
+function render(s) {
+  session = s; setHeader();
+  if (!s) { authView(app, render, 'Entrar no painel', 'Hotéis, pousadas, hospedarias, guest houses e restaurantes: crie uma conta para cadastrar e actualizar o seu negócio.'); return; }
+  showList();
+}
+
+function statusLine(b) {
+  var st = STATUS[b.status];
+  var out = badge(st[0], st[1]) + ' ' + (b.active ? badge('Visível no site', 'ok') : badge('Não visível', ''));
+  var hint = '';
+  if (b.status === 'pending') hint = 'À espera da aprovação do administrador.';
+  else if (b.status === 'rejected') hint = 'O cadastro foi recusado. Corrija os dados e contacte o administrador.';
+  else if (!b.active) hint = 'Aprovado. O anúncio fica visível no site assim que o administrador o activar, depois de recebido o pagamento.';
+  return '<div class="row">' + out + '</div>' + (hint ? '<p class="help">' + hint + '</p>' : '');
+}
+
+async function showList() {
+  app.innerHTML = '<p class="muted">A carregar...</p>';
+  var r = await sb.from('businesses').select('*').eq('owner_id', session.user.id).order('created_at', { ascending: false });
+  if (r.error) { app.innerHTML = '<div class="card"><h2>Erro</h2><p class="muted">' + esc(errText(r.error)) + '</p></div>'; return; }
+  var list = r.data;
+  app.innerHTML = '<div class="row between"><h1>Os meus negócios</h1><button class="btn primary" id="new" type="button">Adicionar negócio</button></div>' +
+    (list.length ? '<div class="list">' + list.map(function (b) {
+      return '<article class="item"><div class="row between"><h3>' + esc(b.name) + '</h3><span class="muted">' + esc(CATS[b.category]) + ' em ' + esc(provName(b.province)) + '</span></div>' + statusLine(b) +
+        '<div class="row"><button class="btn sm primary" data-edit="' + b.id + '" type="button">Editar dados e fotos</button><button class="btn sm" data-res="' + b.id + '" type="button">Pedidos de reserva</button></div></article>';
+    }).join('') + '</div>' : '<div class="card"><h2>Ainda não tem nenhum negócio</h2><p class="muted" style="margin:0">Carregue em "Adicionar negócio", preencha os dados e envie. O administrador revê o cadastro e avisa quando estiver aprovado.</p></div>');
+  document.getElementById('new').addEventListener('click', function () { editor({}); });
+  app.querySelectorAll('[data-edit]').forEach(function (btn) {
+    btn.addEventListener('click', function () { editor(list.filter(function (b) { return b.id === btn.getAttribute('data-edit'); })[0]); });
+  });
+  app.querySelectorAll('[data-res]').forEach(function (btn) {
+    btn.addEventListener('click', function () { showReservations(list.filter(function (b) { return b.id === btn.getAttribute('data-res'); })[0]); });
+  });
+}
+
+function editor(b) {
+  renderBusinessEditor(app, b, { admin: false, userId: session.user.id, onCancel: showList, onSaved: function (row) { editor(row); } });
+  window.scrollTo(0, 0);
+}
+
+async function showReservations(b) {
+  app.innerHTML = '<p class="muted">A carregar...</p>';
+  var r = await sb.from('reservations').select('*').eq('business_id', b.id).order('created_at', { ascending: false });
+  app.innerHTML = '<div class="row between"><h1>Pedidos: ' + esc(b.name) + '</h1><button class="btn sm" id="back" type="button">Voltar</button></div>' +
+    '<div class="card">' + (r.error ? '<p class="muted">' + esc(errText(r.error)) + '</p>' : reservationsTable(r.data, false)) + '</div>' +
+    '<p class="help">Os pedidos chegam por aqui. Contacte o hóspede pelo número indicado (a ligação abre o WhatsApp) para confirmar.</p>';
+  document.getElementById('back').addEventListener('click', showList);
+  if (!r.error) wireReservationButtons(app, function () { showReservations(b); });
+}
+
+boot(app, render);
+</script>
+</body>
+</html>

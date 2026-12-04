@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Administração | AngoExpo</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<div class="stripe" aria-hidden="true"></div>
+<header class="wrap bar">
+  <a class="brand" href="index.html">Ango<b>Expo</b></a>
+  <span class="tag">Administração</span>
+  <span class="spacer"></span>
+  <span class="muted" id="who"></span>
+  <button class="btn sm" id="logout" type="button" hidden>Sair</button>
+</header>
+<main class="wrap" id="app"></main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script src="common.js"></script>
+<script>
+var app = document.getElementById('app'), session = null, tab = 'negocios', bizFilter = 'pending';
+
+document.getElementById('logout').addEventListener('click', async function () { await sb.auth.signOut(); render(null); });
+
+async function render(s) {
+  session = s;
+  document.getElementById('who').textContent = s ? s.user.email : '';
+  document.getElementById('logout').hidden = !s;
+  if (!s) { authView(app, render, 'Entrar na administração', 'Só para a conta de administrador do AngoExpo.'); return; }
+  var p = await sb.from('profiles').select('role').eq('id', s.user.id).maybeSingle();
+  if (!p.data || p.data.role !== 'admin') {
+    app.innerHTML = '<div class="card"><h2>Esta conta não é de administrador</h2><p class="muted" style="margin:0">Se é o dono do AngoExpo, execute o ficheiro 02-tornar-admin.sql no Supabase e volte a entrar. Se tem um negócio, use o painel da empresa.</p><a class="btn primary" href="painel.html" style="justify-self:start">Ir para o painel da empresa</a></div>';
+    return;
+  }
+  shell();
+}
+
+function shell() {
+  app.innerHTML = '<div class="tabs" role="tablist" id="tabs"></div><div id="pane"></div>';
+  drawTabs(); load();
+}
+function drawTabs() {
+  var names = { negocios: 'Negócios', historias: 'Histórias', locais: 'Locais turísticos', reservas: 'Reservas' };
+  document.getElementById('tabs').innerHTML = Object.keys(names).map(function (k) {
+    return '<button class="tab" role="tab" data-tab="' + k + '" aria-selected="' + (k === tab) + '">' + names[k] + '</button>';
+  }).join('');
+  document.querySelectorAll('[data-tab]').forEach(function (b) { b.addEventListener('click', function () { tab = b.getAttribute('data-tab'); drawTabs(); load(); }); });
+}
+function load() {
+  var pane = document.getElementById('pane');
+  pane.innerHTML = '<p class="muted">A carregar...</p>';
+  ({ negocios: viewBusinesses, historias: viewStories, locais: viewPlaces, reservas: viewReservations })[tab](pane);
+}
+function fail(pane, e) { pane.innerHTML = '<div class="card"><p class="muted">' + esc(errText(e)) + '</p></div>'; }
+
+/* ---------- Negócios ---------- */
+async function viewBusinesses(pane) {
+  var q = sb.from('businesses').select('*, profiles(email), business_photos(id)').order('created_at', { ascending: false });
+  if (bizFilter !== 'all') q = q.eq('status', bizFilter);
+  var r = await q;
+  if (r.error) return fail(pane, r.error);
+  var counts = await sb.from('businesses').select('status');
+  var pend = (counts.data || []).filter(function (x) { return x.status === 'pending'; }).length;
+  pane.innerHTML = '<div class="row between"><h1>Negócios</h1><div class="row"><label style="display:flex;align-items:center;gap:8px">Mostrar<select id="flt">' +
+    opts({ pending: 'Pendentes (' + pend + ')', approved: 'Aprovados', rejected: 'Recusados', all: 'Todos' }, bizFilter) + '</select></label><button class="btn primary" id="addbiz" type="button">Adicionar negócio</button></div></div>' +
+    (r.data.length ? '<div class="list">' + r.data.map(function (b) {
+      var st = STATUS[b.status];
+      return '<article class="item"><div class="row between"><h3>' + esc(b.name) + '</h3><span class="muted">' + esc(CATS[b.category]) + ' em ' + esc(provName(b.province)) + '</span></div>' +
+        '<div class="row">' + badge(st[0], st[1]) + ' ' + (b.active ? badge('Activo', 'ok') : badge('Inactivo', '')) + ' ' + badge((b.business_photos || []).length + ' fotos', '') + '</div>' +
+        '<p>' + esc(b.description_pt || 'Sem descrição.') + '</p>' +
+        '<p>Dono: ' + esc(b.profiles ? b.profiles.email : '') + (b.phone ? ' · Tel. ' + esc(b.phone) : '') + ' · Criado em ' + fmtDate(b.created_at) + '</p>' +
+        '<div class="row">' +
+        (b.status !== 'approved' ? '<button class="btn sm primary" data-act="approve" data-id="' + b.id + '">Aprovar</button>' : '') +
+        (b.status !== 'rejected' ? '<button class="btn sm danger" data-act="reject" data-id="' + b.id + '">Recusar</button>' : '') +
+        '<button class="btn sm" data-act="toggle" data-id="' + b.id + '" data-on="' + b.active + '">' + (b.active ? 'Desactivar' : 'Activar (pago)') + '</button>' +
+        '<button class="btn sm" data-act="edit" data-id="' + b.id + '">Editar e fotos</button>' +
+        '<button class="btn sm danger" data-act="delete" data-id="' + b.id + '">Apagar</button></div></article>';
+    }).join('') + '</div>' : '<div class="card"><p class="muted" style="margin:0">Nada para mostrar neste filtro.</p></div>');
+  $('#flt', pane).addEventListener('change', function (e) { bizFilter = e.target.value; load(); });
+  $('#addbiz', pane).addEventListener('click', function () { bizEditor({}); });
+  pane.querySelectorAll('[data-act]').forEach(function (btn) {
+    btn.addEventListener('click', async function () {
+      var id = btn.getAttribute('data-id'), act = btn.getAttribute('data-act'), res;
+      if (act === 'edit') { bizEditor(r.data.filter(function (x) { return x.id === id; })[0]); return; }
+      if (act === 'delete') {
+        if (!confirm('Apagar este negócio, as suas fotos e pedidos? Não dá para desfazer.')) return;
+        var ph = await sb.from('business_photos').select('path').eq('business_id', id);
+        if (ph.data && ph.data.length) await sb.storage.from('photos').remove(ph.data.map(function (p) { return p.path; }));
+        res = await sb.from('businesses').delete().eq('id', id);
+      }
+      if (act === 'approve') res = await sb.from('businesses').update({ status: 'approved' }).eq('id', id);
+      if (act === 'reject') res = await sb.from('businesses').update({ status: 'rejected', active: false }).eq('id', id);
+      if (act === 'toggle') res = await sb.from('businesses').update({ active: btn.getAttribute('data-on') !== 'true' }).eq('id', id);
+      if (res.error) toast(errText(res.error), true); else { toast('Feito.'); load(); }
+    });
+  });
+}
+function bizEditor(b) {
+  var pane = document.getElementById('pane');
+  renderBusinessEditor(pane, b, { admin: true, userId: session.user.id, onCancel: load, onSaved: function (row) { bizEditor(row); } });
+  window.scrollTo(0, 0);
+}
+
+/* ---------- Histórias ---------- */
+async function viewStories(pane) {
+  var r = await sb.from('stories').select('*').order('created_at', { ascending: false }).limit(200);
+  if (r.error) return fail(pane, r.error);
+  var order = { pending: 0, approved: 1, rejected: 2 };
+  var rows = r.data.sort(function (a, b) { return order[a.status] - order[b.status]; });
+  pane.innerHTML = '<h1>Histórias da comunidade</h1>' + (rows.length ? '<div class="list" style="margin-top:12px">' + rows.map(function (s) {
+    var st = STATUS[s.status];
+    return '<article class="item"><div class="row between"><h3>' + esc(s.title) + '</h3>' + badge(st[0], st[1]) + '</div><p>' + esc(s.body) + '</p>' +
+      '<p>Por ' + esc(s.author) + (s.province ? ' · ' + esc(provName(s.province)) : '') + ' · ' + fmtDate(s.created_at) + '</p>' +
+      '<div class="row">' + (s.status !== 'approved' ? '<button class="btn sm primary" data-st="approved" data-id="' + s.id + '">Aprovar</button>' : '') +
+      (s.status !== 'rejected' ? '<button class="btn sm danger" data-st="rejected" data-id="' + s.id + '">Recusar</button>' : '') +
+      '<button class="btn sm danger" data-del="' + s.id + '">Apagar</button></div></article>';
+  }).join('') + '</div>' : '<div class="card"><p class="muted" style="margin:0">Ainda ninguém enviou histórias.</p></div>');
+  pane.querySelectorAll('[data-st]').forEach(function (btn) {
+    btn.addEventListener('click', async function () {
+      var x = await sb.from('stories').update({ status: btn.getAttribute('data-st') }).eq('id', btn.getAttribute('data-id'));
+      if (x.error) toast(errText(x.error), true); else { toast('Feito.'); load(); }
+    });
+  });
+  pane.querySelectorAll('[data-del]').forEach(function (btn) {
+    btn.addEventListener('click', async function () {
+      if (!confirm('Apagar esta história?')) return;
+      var x = await sb.from('stories').delete().eq('id', btn.getAttribute('data-del'));
+      if (x.error) toast(errText(x.error), true); else { toast('Apagada.'); load(); }
+    });
+  });
+}
+
+/* ---------- Locais turísticos ---------- */
+async function viewPlaces(pane) {
+  var r = await sb.from('places').select('*').order('created_at', { ascending: false });
+  if (r.error) return fail(pane, r.error);
+  pane.innerHTML = '<div class="row between"><h1>Locais turísticos</h1><button class="btn primary" id="addplace" type="button">Adicionar local</button></div>' +
+    (r.data.length ? '<div class="list" style="margin-top:12px">' + r.data.map(function (p) {
+      return '<article class="item"><div class="row between"><h3>' + esc(p.name) + '</h3><span class="muted">' + esc(provName(p.province)) + '</span></div><div class="row">' + (p.published ? badge('Publicado', 'ok') : badge('Rascunho', '')) + (p.photo_path ? ' ' + badge('Com foto', '') : '') + '</div>' +
+        '<p>' + esc(p.description_pt || '') + '</p><div class="row"><button class="btn sm" data-edit="' + p.id + '">Editar</button><button class="btn sm danger" data-del="' + p.id + '">Apagar</button></div></article>';
+    }).join('') + '</div>' : '<div class="card" style="margin-top:12px"><p class="muted" style="margin:0">Ainda não há locais. Adicione o primeiro.</p></div>');
+  $('#addplace', pane).addEventListener('click', function () { placeEditor({}); });
+  pane.querySelectorAll('[data-edit]').forEach(function (b) { b.addEventListener('click', function () { placeEditor(r.data.filter(function (p) { return p.id === b.getAttribute('data-edit'); })[0]); }); });
+  pane.querySelectorAll('[data-del]').forEach(function (b) {
+    b.addEventListener('click', async function () {
+      if (!confirm('Apagar este local?')) return;
+      var p = r.data.filter(function (x) { return x.id === b.getAttribute('data-del'); })[0];
+      if (p && p.photo_path) await sb.storage.from('photos').remove([p.photo_path]);
+      var x = await sb.from('places').delete().eq('id', b.getAttribute('data-del'));
+      if (x.error) toast(errText(x.error), true); else { toast('Apagado.'); load(); }
+    });
+  });
+}
+function placeEditor(p) {
+  var pane = document.getElementById('pane'), isNew = !p.id, v = function (k) { return esc(p[k] == null ? '' : p[k]); };
+  pane.innerHTML = '<div class="card"><div class="row between"><h2>' + (isNew ? 'Novo local' : 'Editar: ' + esc(p.name)) + '</h2><button class="btn sm" id="pl-back" type="button">Voltar</button></div>' +
+    '<form class="f" id="pl-form"><div class="grid2"><label>Nome<input id="pl-name" value="' + v('name') + '" required></label><label>Província<select id="pl-prov">' + provOpts(p.province || 'namibe') + '</select></label>' +
+    '<label>Latitude<input id="pl-lat" type="number" step="any" value="' + v('lat') + '"></label><label>Longitude<input id="pl-lng" type="number" step="any" value="' + v('lng') + '"></label></div>' +
+    '<label>Descrição em português<textarea id="pl-dpt" rows="3">' + v('description_pt') + '</textarea></label><label>Descrição em inglês<textarea id="pl-den" rows="3">' + v('description_en') + '</textarea></label>' +
+    '<label>Foto de capa (substitui a actual)<input type="file" id="pl-file" accept="image/jpeg,image/png,image/webp"></label>' +
+    (p.photo_path ? '<img src="' + esc(photoUrl(p.photo_path)) + '" alt="Foto actual" style="max-width:240px;border-radius:8px">' : '') +
+    '<label class="chk"><input type="checkbox" id="pl-pub"' + (p.published === false ? '' : ' checked') + '> Publicado no site</label>' +
+    '<div class="row"><button class="btn primary" type="submit">Guardar</button></div></form></div>';
+  $('#pl-back', pane).addEventListener('click', load);
+  $('#pl-form', pane).addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var num = function (id) { var x = $(id, pane).value; return x === '' ? null : Number(x); };
+    var row = { name: $('#pl-name', pane).value.trim(), province: $('#pl-prov', pane).value, lat: num('#pl-lat'), lng: num('#pl-lng'),
+      description_pt: $('#pl-dpt', pane).value.trim() || null, description_en: $('#pl-den', pane).value.trim() || null, published: $('#pl-pub', pane).checked };
+    if ((row.lat === null) !== (row.lng === null)) { toast('Preencha a latitude e a longitude, ou nenhuma.', true); return; }
+    try {
+      var f = $('#pl-file', pane).files[0], old = p.photo_path;
+      if (f) row.photo_path = await uploadImage('places', f);
+      var r = isNew ? await sb.from('places').insert(row).select().single() : await sb.from('places').update(row).eq('id', p.id).select().single();
+      if (r.error) throw r.error;
+      if (f && old) await sb.storage.from('photos').remove([old]);
+      toast('Guardado.'); placeEditor(r.data);
+    } catch (err) { toast(errText(err), true); }
+  });
+}
+
+/* ---------- Reservas ---------- */
+async function viewReservations(pane) {
+  var r = await sb.from('reservations').select('*, businesses(name)').order('created_at', { ascending: false }).limit(100);
+  if (r.error) return fail(pane, r.error);
+  pane.innerHTML = '<h1>Pedidos de reserva</h1><div class="card" style="margin-top:12px">' + reservationsTable(r.data, true) + '</div><p class="help">Últimos 100 pedidos de todos os negócios.</p>';
+  wireReservationButtons(pane, load);
+}
+
+boot(app, render);
+</script>
+</body>
+</html>
