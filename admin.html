@@ -21,7 +21,9 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="config.js"></script>
+<script src="content-defaults.js"></script>
 <script src="common.js"></script>
+<script src="admin-site.js"></script>
 <script>
 var app = document.getElementById('app'), session = null, tab = 'negocios', bizFilter = 'pending';
 
@@ -45,7 +47,7 @@ function shell() {
   drawTabs(); load();
 }
 function drawTabs() {
-  var names = { negocios: 'Negócios', historias: 'Histórias', locais: 'Locais turísticos', reservas: 'Reservas' };
+  var names = { negocios: 'Negócios', historias: 'Histórias', locais: 'Locais turísticos', reservas: 'Reservas', site: 'Site (textos)', imagens: 'Imagens do site' };
   document.getElementById('tabs').innerHTML = Object.keys(names).map(function (k) {
     return '<button class="tab" role="tab" data-tab="' + k + '" aria-selected="' + (k === tab) + '">' + names[k] + '</button>';
   }).join('');
@@ -54,7 +56,7 @@ function drawTabs() {
 function load() {
   var pane = document.getElementById('pane');
   pane.innerHTML = '<p class="muted">A carregar...</p>';
-  ({ negocios: viewBusinesses, historias: viewStories, locais: viewPlaces, reservas: viewReservations })[tab](pane);
+  ({ negocios: viewBusinesses, historias: viewStories, locais: viewPlaces, reservas: viewReservations, site: viewSite, imagens: viewImages })[tab](pane);
 }
 function fail(pane, e) { pane.innerHTML = '<div class="card"><p class="muted">' + esc(errText(e)) + '</p></div>'; }
 
@@ -160,7 +162,7 @@ function placeEditor(p) {
   var pane = document.getElementById('pane'), isNew = !p.id, v = function (k) { return esc(p[k] == null ? '' : p[k]); };
   pane.innerHTML = '<div class="card"><div class="row between"><h2>' + (isNew ? 'Novo local' : 'Editar: ' + esc(p.name)) + '</h2><button class="btn sm" id="pl-back" type="button">Voltar</button></div>' +
     '<form class="f" id="pl-form"><div class="grid2"><label>Nome<input id="pl-name" value="' + v('name') + '" required></label><label>Província<select id="pl-prov">' + provOpts(p.province || 'namibe') + '</select></label>' +
-    '<label>Latitude<input id="pl-lat" type="number" step="any" value="' + v('lat') + '"></label><label>Longitude<input id="pl-lng" type="number" step="any" value="' + v('lng') + '"></label></div>' +
+    '</div><label>Link da localização no Google Maps<input id="pl-maps" type="url" inputmode="url" value="' + esc(mapsFieldValue(p)) + '" placeholder="https://maps.app.goo.gl/..."></label><p class="help">No Google Maps, abra o local, toque em Partilhar e depois em Copiar link.</p>' +
     '<label>Descrição em português<textarea id="pl-dpt" rows="3">' + v('description_pt') + '</textarea></label><label>Descrição em inglês<textarea id="pl-den" rows="3">' + v('description_en') + '</textarea></label>' +
     '<label>Foto de capa (substitui a actual)<input type="file" id="pl-file" accept="image/jpeg,image/png,image/webp"></label>' +
     (p.photo_path ? '<img src="' + esc(photoUrl(p.photo_path)) + '" alt="Foto actual" style="max-width:240px;border-radius:8px">' : '') +
@@ -170,9 +172,11 @@ function placeEditor(p) {
   $('#pl-form', pane).addEventListener('submit', async function (e) {
     e.preventDefault();
     var num = function (id) { var x = $(id, pane).value; return x === '' ? null : Number(x); };
-    var row = { name: $('#pl-name', pane).value.trim(), province: $('#pl-prov', pane).value, lat: num('#pl-lat'), lng: num('#pl-lng'),
+    var row = { name: $('#pl-name', pane).value.trim(), province: $('#pl-prov', pane).value,
       description_pt: $('#pl-dpt', pane).value.trim() || null, description_en: $('#pl-den', pane).value.trim() || null, published: $('#pl-pub', pane).checked };
-    if ((row.lat === null) !== (row.lng === null)) { toast('Preencha a latitude e a longitude, ou nenhuma.', true); return; }
+    var mp = parseMapsUrl($('#pl-maps', pane).value);
+    if (mp.error) { toast(mp.error, true); return; }
+    row.maps_url = mp.empty ? null : mp.url; row.lat = mp.empty ? null : mp.lat; row.lng = mp.empty ? null : mp.lng;
     try {
       var f = $('#pl-file', pane).files[0], old = p.photo_path;
       if (f) row.photo_path = await uploadImage('places', f);

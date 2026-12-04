@@ -11,6 +11,20 @@ var MAX_PHOTOS = 5;
 var STATUS = { pending: ['Pendente', 'warn'], approved: ['Aprovado', 'ok'], rejected: ['Recusado', 'bad'] };
 
 var sb = null;
+
+/* Link do Google Maps: valida o endereço e tenta tirar as coordenadas dele. */
+function parseMapsUrl(raw) {
+  var s = String(raw || '').trim();
+  if (!s) return { empty: true };
+  var u; try { u = new URL(s); } catch (e) { return { error: 'O link do Google Maps não é válido. Copie-o do botão Partilhar no Google Maps.' }; }
+  var h = u.hostname.toLowerCase();
+  var okHost = u.protocol === 'https:' && (/(^|\.)google\.(com|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$/.test(h) || h === 'maps.app.goo.gl' || h === 'goo.gl' || h === 'g.page');
+  if (!okHost) return { error: 'Use um link do Google Maps (começa por https://maps.app.goo.gl ou https://www.google.com/maps).' };
+  var m = s.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/) || s.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/) || s.match(/[?&](?:q|ll|query|destination)=(-?\d+(?:\.\d+)?)(?:,|%2C)(-?\d+(?:\.\d+)?)/i);
+  return { url: s, lat: m ? Number(m[1]) : null, lng: m ? Number(m[2]) : null };
+}
+function mapsFieldValue(o) { return o.maps_url || ((o.lat != null && o.lng != null) ? 'https://www.google.com/maps?q=' + o.lat + ',' + o.lng : ''); }
+
 function provName(slug) { for (var i = 0; i < PROV.length; i++) if (PROV[i][0] === slug) return PROV[i][1]; return slug || ''; }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function $(sel, root) { return (root || document).querySelector(sel); }
@@ -165,9 +179,8 @@ function renderBusinessEditor(root, b, o) {
     '<label>Telefone<input id="be-phone" type="tel" value="' + v('phone') + '"></label>' +
     '<label>WhatsApp (com indicativo, ex. 244923000000)<input id="be-wa" type="tel" value="' + v('whatsapp') + '"></label>' +
     '<label>E-mail de contacto<input id="be-mail" type="email" value="' + v('email') + '"></label>' +
-    '<label>Latitude<input id="be-lat" type="number" step="any" value="' + v('lat') + '"></label>' +
-    '<label>Longitude<input id="be-lng" type="number" step="any" value="' + v('lng') + '"></label></div>' +
-    '<p class="help">Para a rota exacta: no Google Maps, clique com o botão direito no local e copie os dois números que aparecem (latitude, longitude).</p>' +
+    '</div><label>Link da localização no Google Maps<input id="be-maps" type="url" inputmode="url" value="' + esc(mapsFieldValue(b)) + '" placeholder="https://maps.app.goo.gl/..."></label>' +
+    '<p class="help">No Google Maps, abra o local, toque em <b>Partilhar</b> e depois em <b>Copiar link</b>. Cole aqui. O botão "Como chegar" do site abre este link.</p>' +
     '<label>Descrição em português<textarea id="be-dpt" rows="4" maxlength="800">' + v('description_pt') + '</textarea></label>' +
     '<label>Descrição em inglês (opcional)<textarea id="be-den" rows="4" maxlength="800">' + v('description_en') + '</textarea></label>' +
     (o.admin ? '<div class="grid2"><label>Estado<select id="be-status">' + opts({ pending: 'Pendente', approved: 'Aprovado', rejected: 'Recusado' }, b.status || 'approved') + '</select></label>' +
@@ -183,10 +196,12 @@ function renderBusinessEditor(root, b, o) {
       name: $('#be-name', root).value.trim(), category: $('#be-cat', root).value, province: $('#be-prov', root).value,
       address: $('#be-addr', root).value.trim() || null, phone: $('#be-phone', root).value.trim() || null,
       whatsapp: $('#be-wa', root).value.replace(/[^\d]/g, '') || null, email: $('#be-mail', root).value.trim() || null,
-      price_kz: num('#be-price'), lat: num('#be-lat'), lng: num('#be-lng'),
+      price_kz: num('#be-price'),
       description_pt: $('#be-dpt', root).value.trim() || null, description_en: $('#be-den', root).value.trim() || null
     };
-    if ((row.lat === null) !== (row.lng === null)) { toast('Preencha a latitude e a longitude, ou nenhuma.', true); return; }
+    var mp = parseMapsUrl($('#be-maps', root).value);
+    if (mp.error) { toast(mp.error, true); return; }
+    row.maps_url = mp.empty ? null : mp.url; row.lat = mp.empty ? null : mp.lat; row.lng = mp.empty ? null : mp.lng;
     if (o.admin) { row.status = $('#be-status', root).value; row.active = $('#be-active', root).checked; }
     var q = isNew ? sb.from('businesses').insert(Object.assign({ owner_id: o.userId }, row)).select().single() : sb.from('businesses').update(row).eq('id', b.id).select().single();
     var r = await q;
